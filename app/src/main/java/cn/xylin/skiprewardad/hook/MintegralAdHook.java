@@ -1,8 +1,5 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.app.Activity;
-import android.os.Bundle;
-
 import cn.xylin.skiprewardad.HookEnv;
 import cn.xylin.skiprewardad.compat.XC_MethodHook;
 import cn.xylin.skiprewardad.compat.XposedBridge;
@@ -10,13 +7,15 @@ import cn.xylin.skiprewardad.compat.XposedHelpers;
 
 /**
  * Mintegral rewarded ads.
+ *
+ * The handler is allowed to open its reward activity and the shared playback
+ * engine skips the video, so the SDK reports the completion itself. The old
+ * listener callbacks are only used when no video could be detected.
  */
 public class MintegralAdHook extends BaseHook {
     private Object fakeReward;
-    private Object tempListener;
-    private Object tempParam;
-    private XC_MethodHook setListenerHook;
-    private XC_MethodHook callbackHook;
+    private Object listener;
+    private Class<?> listenerClass;
 
     public MintegralAdHook(HookEnv env) {
         super(env);
@@ -24,34 +23,11 @@ public class MintegralAdHook extends BaseHook {
 
     @Override
     protected void runHook() throws Throwable {
-        claza = findClass("com.mbridge.msdk.reward.player.MBRewardVideoActivity");
+        listenerClass = findClass("com.mbridge.msdk.out.RewardVideoListener");
         clazb = findClass("com.mbridge.msdk.out.RewardInfo");
-        if (claza == null) {
-            return;
-        }
         if (clazb != null) {
             fakeReward = createRewardInfo(clazb);
         }
-
-        XposedHelpers.findAndHookMethod(claza, "onCreate", Bundle.class, new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                if (tempListener == null || tempParam == null) {
-                    return;
-                }
-                callMethod(tempListener, "onVideoComplete", tempParam);
-                if (fakeReward != null) {
-                    callMethod(tempListener, "onAdClose", tempParam, fakeReward);
-                } else {
-                    callMethod(tempListener, "onAdClose", tempParam);
-                }
-                try {
-                    ((Activity) param.thisObject).finish();
-                } catch (Throwable ignored) {
-                }
-                log("Mintegral", "reward delivered");
-            }
-        });
 
         hook(findClass("com.mbridge.msdk.out.MBBidRewardVideoHandler"));
         hook(findClass("com.mbridge.msdk.out.MBRewardVideoHandler"));
@@ -73,34 +49,52 @@ public class MintegralAdHook extends BaseHook {
         return null;
     }
 
+    private boolean isListener(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (listenerClass != null) {
+            return listenerClass.isInstance(value);
+        }
+        return value.getClass().getName().contains("RewardVideoListener");
+    }
+
     private void hook(Class<?> clazz) {
-        if (clazz == null) {
+        if (clazz == null || isHooked("mb-handler:" + clazz.getName())) {
             return;
         }
-        if (callbackHook == null) {
-            callbackHook = new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    if (param.args.length > 0 && param.args[0] != null) {
-                        tempListener = param.thisObject;
-                        tempParam = param.args[0];
+        XposedBridge.hookAllMethods(clazz, "setRewardVideoListener", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (isListener(arg)) {
+                        listener = arg;
+                        return;
                     }
                 }
-            };
-        }
-        if (setListenerHook == null) {
-            setListenerHook = new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    for (Object arg : param.args) {
-                        if (arg != null && !isHooked("mb-listener:" + arg.getClass().getName())) {
-                            XposedBridge.hookAllMethods(
-                                    arg.getClass(), "onLoadSuccess", callbackHook);
-                        }
-                    }
+            }
+        });
+
+        XposedBridge.hookAllMethods(clazz, "show", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                final Object adListener = listener;
+                if (adListener == null) {
+                    return;
                 }
-            };
-        }
-        XposedBridge.hookAllMethods(clazz, "setRewardVideoListener", setListenerHook);
+                watchReward(adListener, "onVideoComplete", "onAdClose", "onAdCloseWithIVReward");
+                watchAdEnd(adListener, "onAdClose", "onAdCloseWithIVReward");
+                AdPlayback.begin("Mintegral", () -> {
+                    callMethod(adListener, "onVideoComplete");
+                    if (fakeReward != null) {
+                        callMethod(adListener, "onAdClose", fakeReward);
+                        callMethod(adListener, "onAdCloseWithIVReward", true, fakeReward);
+                    } else {
+                        callMethod(adListener, "onAdClose");
+                    }
+                });
+                log("Mintegral", "ad started");
+            }
+        });
     }
 }

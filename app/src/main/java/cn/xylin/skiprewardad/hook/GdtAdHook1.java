@@ -46,18 +46,22 @@ public class GdtAdHook1 extends BaseHook {
                 if (listener == null) {
                     listener = getFieldByExactType(param.thisObject, clazb);
                 }
-                if (listener == null) {
+                final Object adListener = listener;
+                if (adListener == null) {
                     return;
                 }
-                callMethod(listener, "onADShow");
-                callMethod(listener, "onReward");
-                if (rewardResult != null) {
-                    callMethod(listener, "onReward", rewardResult);
-                }
-                callMethod(listener, "onVideoComplete");
-                callMethod(listener, "onADClose");
-                param.setResult(null);
-                log("GDT-Tangram", "reward delivered");
+                watchReward(adListener, "onReward");
+                watchAdEnd(adListener, "onADClose");
+                AdPlayback.begin("GDT-Tangram", () -> {
+                    callMethod(adListener, "onADShow");
+                    callMethod(adListener, "onReward");
+                    if (rewardResult != null) {
+                        callMethod(adListener, "onReward", rewardResult);
+                    }
+                    callMethod(adListener, "onVideoComplete");
+                    callMethod(adListener, "onADClose");
+                });
+                log("GDT-Tangram", "ad started");
             }
         });
     }

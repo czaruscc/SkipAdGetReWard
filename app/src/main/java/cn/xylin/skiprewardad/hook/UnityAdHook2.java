@@ -39,22 +39,24 @@ public class UnityAdHook2 extends UnityAdHook1 {
         XposedBridge.hookMethod(target, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                if (listener == null) {
+                final Object adListener = listener;
+                if (adListener == null) {
                     return;
                 }
-                String placement = findPlacement(param.args);
+                final String placement = findPlacement(param.args);
                 for (int i = 0; i < param.args.length - 1; i++) {
                     if (!(param.args[i] instanceof Boolean)
                             || !(param.args[i + 1] instanceof Boolean)) {
                         continue;
                     }
                     if (((Boolean) param.args[i]) && !((Boolean) param.args[i + 1])) {
-                        callMethod(listener, "onUnityAdsShowStart", placement);
-                        callMethod(listener, "onUnityAdsShowComplete", placement, fakeEnum);
-                        if (param.args[0] instanceof Integer) {
-                            param.args[0] = null;
-                        }
-                        log("UnityAds", "reward delivered");
+                        watchReward(adListener, "onUnityAdsShowComplete");
+                        watchAdEnd(adListener, "onUnityAdsShowComplete");
+                        AdPlayback.begin("UnityAds", () -> {
+                            callMethod(adListener, "onUnityAdsShowStart", placement);
+                            callMethod(adListener, "onUnityAdsShowComplete", placement, fakeEnum);
+                        });
+                        log("UnityAds", "ad started");
                     }
                 }
             }

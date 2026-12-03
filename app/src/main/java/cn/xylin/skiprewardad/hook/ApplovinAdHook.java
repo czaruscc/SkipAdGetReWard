@@ -41,16 +41,20 @@ public class ApplovinAdHook extends BaseHook {
         XposedBridge.hookAllMethods(claza, "showAd", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                if (listener == null) {
+                final Object adListener = listener;
+                if (adListener == null) {
                     return;
                 }
-                Object ad = param.thisObject;
-                callMethod(listener, "onRewardedVideoStarted", ad);
-                callMethod(listener, "onUserRewarded", ad, defaultReward);
-                callMethod(listener, "onRewardedVideoCompleted", ad);
-                callMethod(listener, "onAdHidden", ad);
-                param.setResult(null);
-                log("AppLovin", "reward delivered");
+                final Object ad = param.thisObject;
+                watchReward(adListener, "onUserRewarded", "onRewardedVideoCompleted");
+                watchAdEnd(adListener, "onAdHidden");
+                AdPlayback.begin("AppLovin", () -> {
+                    callMethod(adListener, "onRewardedVideoStarted", ad);
+                    callMethod(adListener, "onUserRewarded", ad, defaultReward);
+                    callMethod(adListener, "onRewardedVideoCompleted", ad);
+                    callMethod(adListener, "onAdHidden", ad);
+                });
+                log("AppLovin", "ad started");
             }
         });
     }

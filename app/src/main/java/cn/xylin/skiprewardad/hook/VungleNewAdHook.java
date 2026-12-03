@@ -42,17 +42,21 @@ public class VungleNewAdHook extends BaseHook {
         XposedBridge.hookAllMethods(claza, "play", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                if (listener == null) {
+                final Object adListener = listener;
+                if (adListener == null) {
                     return;
                 }
-                Object ad = param.thisObject;
-                callMethod(listener, "onAdStart", ad);
-                callMethod(listener, "onAdImpression", ad);
-                callMethod(listener, "onAdRewarded", ad);
-                callMethod(listener, "onAdClicked", ad);
-                callMethod(listener, "onAdEnd", ad);
-                param.setResult(null);
-                log("Vungle", "reward delivered");
+                final Object ad = param.thisObject;
+                watchReward(adListener, "onAdRewarded");
+                watchAdEnd(adListener, "onAdEnd");
+                AdPlayback.begin("Vungle", () -> {
+                    callMethod(adListener, "onAdStart", ad);
+                    callMethod(adListener, "onAdImpression", ad);
+                    callMethod(adListener, "onAdRewarded", ad);
+                    callMethod(adListener, "onAdClicked", ad);
+                    callMethod(adListener, "onAdEnd", ad);
+                });
+                log("Vungle", "ad started");
             }
         });
     }

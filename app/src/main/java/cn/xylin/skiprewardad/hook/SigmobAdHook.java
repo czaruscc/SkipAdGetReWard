@@ -47,16 +47,20 @@ public class SigmobAdHook extends BaseHook {
         XposedBridge.hookAllMethods(claza, "show", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                callMethod(param.thisObject, "onVideoAdPlayStart", adId);
-                if (rewardInfo != null) {
-                    callMethod(param.thisObject, "onVideoAdPlayComplete", rewardInfo, adId);
-                } else {
-                    callMethod(param.thisObject, "onVideoAdPlayComplete", adId);
-                }
-                callMethod(param.thisObject, "onVideoAdPlayEnd", adId);
-                callMethod(param.thisObject, "onVideoAdClosed", adId);
-                param.setResult(true);
-                log("Sigmob", "reward delivered");
+                final Object ad = param.thisObject;
+                watchReward(ad, "onVideoAdPlayComplete");
+                watchAdEnd(ad, "onVideoAdClosed");
+                AdPlayback.begin("Sigmob", () -> {
+                    callMethod(ad, "onVideoAdPlayStart", adId);
+                    if (rewardInfo != null) {
+                        callMethod(ad, "onVideoAdPlayComplete", rewardInfo, adId);
+                    } else {
+                        callMethod(ad, "onVideoAdPlayComplete", adId);
+                    }
+                    callMethod(ad, "onVideoAdPlayEnd", adId);
+                    callMethod(ad, "onVideoAdClosed", adId);
+                });
+                log("Sigmob", "ad started");
             }
         });
     }

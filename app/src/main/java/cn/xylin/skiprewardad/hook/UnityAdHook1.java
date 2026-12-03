@@ -44,7 +44,8 @@ public class UnityAdHook1 extends BaseHook {
         XposedBridge.hookMethod(target, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                if (listener == null) {
+                final Object adListener = listener;
+                if (adListener == null) {
                     return;
                 }
                 for (int i = 0; i < param.args.length - 1; i++) {
@@ -53,13 +54,14 @@ public class UnityAdHook1 extends BaseHook {
                         continue;
                     }
                     if (((Boolean) param.args[i]) && !((Boolean) param.args[i + 1])) {
-                        callMethod(listener, "onUnityAdsReady", "rewardedVideo");
-                        callMethod(listener, "onUnityAdsStart", "rewardedVideo");
-                        callMethod(listener, "onUnityAdsFinish", "rewardedVideo", fakeEnum);
-                        if (param.args[0] instanceof Integer) {
-                            param.args[0] = null;
-                        }
-                        log("UnityAds-legacy", "reward delivered");
+                        watchReward(adListener, "onUnityAdsFinish");
+                        watchAdEnd(adListener, "onUnityAdsFinish");
+                        AdPlayback.begin("UnityAds-legacy", () -> {
+                            callMethod(adListener, "onUnityAdsReady", "rewardedVideo");
+                            callMethod(adListener, "onUnityAdsStart", "rewardedVideo");
+                            callMethod(adListener, "onUnityAdsFinish", "rewardedVideo", fakeEnum);
+                        });
+                        log("UnityAds-legacy", "ad started");
                     }
                 }
             }

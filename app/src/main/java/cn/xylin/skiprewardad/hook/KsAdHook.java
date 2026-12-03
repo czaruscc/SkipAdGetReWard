@@ -20,27 +20,51 @@ public class KsAdHook extends BaseHook {
 
     @Override
     protected void runHook() throws Throwable {
-        claza = findClass("com.kwad.sdk.KsAdSDKImpl");
+        claza = findClass("com.kwad.sdk.api.KsAdSDK");
         clazb = findClass("com.kwad.sdk.api.KsLoadManager$RewardVideoAdListener");
         interactionListenerClass = findClass(
                 "com.kwad.sdk.api.KsRewardVideoAd$RewardAdInteractionListener");
-        if (claza == null || clazb == null || interactionListenerClass == null) {
+        if (clazb == null || interactionListenerClass == null) {
             return;
         }
 
-        XposedHelpers.findAndHookMethod(claza, "getAdManager", new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                Object adManager = param.getResult();
-                if (adManager == null || isHooked("ks-manager:" + adManager.getClass().getName())) {
-                    return;
-                }
-                hookAdManager(adManager.getClass());
+        // KsAdSDK.getLoadManager() is the documented entry point. Some older
+        // builds expose the same method on KsAdSDKImpl or call it getAdManager,
+        // so all known names are tried instead of letting one missing method
+        // abort the whole Kuaishou hook.
+        hookManagerProvider(claza, "getLoadManager", "getAdManager");
+        hookManagerProvider(findClass("com.kwad.sdk.api.KsAdSDKManager"), "getLoadManager", "getAdManager");
+        hookManagerProvider(findClass("com.kwad.sdk.KsAdSDKImpl"), "getLoadManager", "getAdManager");
+    }
+
+    private void hookManagerProvider(Class<?> clazz, String... methodNames) {
+        if (clazz == null) {
+            return;
+        }
+        for (String methodName : methodNames) {
+            if (isHooked("ks-sdk:" + clazz.getName() + "#" + methodName)) {
+                continue;
             }
-        });
+            try {
+                XposedHelpers.findAndHookMethod(clazz, methodName, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        Object adManager = param.getResult();
+                        if (adManager != null) {
+                            hookAdManager(adManager.getClass());
+                        }
+                    }
+                });
+            } catch (Throwable throwable) {
+                log("Kuaishou " + methodName + " unavailable: " + throwable);
+            }
+        }
     }
 
     private void hookAdManager(Class<?> clazz) {
+        if (clazz == null || isHooked("ks-manager:" + clazz.getName())) {
+            return;
+        }
         XposedBridge.hookAllMethods(clazz, "loadRewardVideoAd", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
@@ -94,17 +118,21 @@ public class KsAdHook extends BaseHook {
         XposedBridge.hookAllMethods(clazz, "showRewardVideoAd", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                if (listener == null) {
+                final Object adListener = listener;
+                if (adListener == null) {
                     return;
                 }
-                callMethod(listener, "onVideoPlayStart");
-                callMethod(listener, "onRewardVerify");
-                callMethod(listener, "onRewardStepVerify", 0, 0);
-                callMethod(listener, "onExtraRewardVerify", 0);
-                callMethod(listener, "onVideoPlayEnd");
-                callMethod(listener, "onPageDismiss");
-                param.setResult(null);
-                log("Kuaishou", "reward delivered");
+                watchReward(adListener, "onRewardVerify");
+                watchAdEnd(adListener, "onPageDismiss");
+                AdPlayback.begin("Kuaishou", () -> {
+                    callMethod(adListener, "onVideoPlayStart");
+                    callMethod(adListener, "onRewardVerify");
+                    callMethod(adListener, "onRewardStepVerify", 0, 0);
+                    callMethod(adListener, "onExtraRewardVerify", 0);
+                    callMethod(adListener, "onVideoPlayEnd");
+                    callMethod(adListener, "onPageDismiss");
+                });
+                log("Kuaishou", "ad started");
             }
         });
     }

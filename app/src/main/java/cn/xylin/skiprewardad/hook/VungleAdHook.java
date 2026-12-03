@@ -34,14 +34,19 @@ public class VungleAdHook extends BaseHook {
                     if (!clazb.isInstance(arg)) {
                         continue;
                     }
-                    callMethod(arg, "creativeId", id);
-                    callMethod(arg, "onAdStart", id);
-                    callMethod(arg, "onAdViewed", id);
-                    callMethod(arg, "onAdRewarded", id);
-                    callMethod(arg, "onAdEnd", id);
-                    callMethod(arg, "onAdEnd", id, true, false);
-                    param.setResult(null);
-                    log("Vungle-legacy", "reward delivered");
+                    final Object adListener = arg;
+                    final String placement = id;
+                    watchReward(adListener, "onAdRewarded");
+                    watchAdEnd(adListener, "onAdEnd");
+                    AdPlayback.begin("Vungle-legacy", () -> {
+                        callMethod(adListener, "creativeId", placement);
+                        callMethod(adListener, "onAdStart", placement);
+                        callMethod(adListener, "onAdViewed", placement);
+                        callMethod(adListener, "onAdRewarded", placement);
+                        callMethod(adListener, "onAdEnd", placement);
+                        callMethod(adListener, "onAdEnd", placement, true, false);
+                    });
+                    log("Vungle-legacy", "ad started");
                 }
             }
         });

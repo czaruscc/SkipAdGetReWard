@@ -7,6 +7,10 @@ import cn.xylin.skiprewardad.compat.XposedBridge;
 /**
  * Leyou Fusion rewarded ads. This SDK is less common and its API has changed
  * over time, so the hook is intentionally best-effort.
+ *
+ * The old version replaced loadRewardVideoAd(), which reported the reward
+ * before the user even tapped the ad button. The show methods are used now so
+ * the ad is really opened and only the video is skipped.
  */
 public class FusionAdHook extends BaseHook {
     public FusionAdHook(HookEnv env) {
@@ -21,21 +25,31 @@ public class FusionAdHook extends BaseHook {
             return;
         }
 
-        XposedBridge.hookAllMethods(claza, "loadRewardVideoAd", new XC_MethodHook() {
+        XC_MethodHook showHook = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
+                Object adListener = null;
                 for (Object arg : param.args) {
-                    if (!clazb.isInstance(arg)) {
-                        continue;
+                    if (clazb.isInstance(arg)) {
+                        adListener = arg;
+                        break;
                     }
-                    callMethod(arg, "onReward", "");
-                    callMethod(arg, "onVideoComplete");
-                    callMethod(arg, "onAdClose");
-                    param.setResult(null);
-                    log("Fusion", "reward delivered");
+                }
+                if (adListener == null) {
                     return;
                 }
+                final Object listener = adListener;
+                watchReward(listener, "onReward");
+                watchAdEnd(listener, "onAdClose");
+                AdPlayback.begin("Fusion", () -> {
+                    callMethod(listener, "onReward", "");
+                    callMethod(listener, "onVideoComplete");
+                    callMethod(listener, "onAdClose");
+                });
+                log("Fusion", "ad started");
             }
-        });
+        };
+        XposedBridge.hookAllMethods(claza, "showRewardVideoAd", showHook);
+        XposedBridge.hookAllMethods(claza, "showRewardAd", showHook);
     }
 }

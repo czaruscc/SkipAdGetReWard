@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
 import cn.xylin.skiprewardad.compat.XposedBridge;
 import cn.xylin.skiprewardad.compat.XposedHelpers;
 
@@ -67,6 +68,42 @@ public abstract class BaseHook {
             return true;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * Watches the app's own listener so the module knows when the SDK really
+     * delivered the reward and when the ad screen was closed. This lets the
+     * fast-forward session end at the right moment instead of running into the
+     * next unrelated video.
+     */
+    protected final void watchReward(Object listener, String... methodNames) {
+        watchListener(listener, true, methodNames);
+    }
+
+    protected final void watchAdEnd(Object listener, String... methodNames) {
+        watchListener(listener, false, methodNames);
+    }
+
+    private void watchListener(Object listener, boolean reward, String... methodNames) {
+        if (listener == null) {
+            return;
+        }
+        Class<?> clazz = listener.getClass();
+        for (String methodName : methodNames) {
+            if (isHooked((reward ? "reward:" : "end:") + clazz.getName() + "#" + methodName)) {
+                continue;
+            }
+            XposedBridge.hookAllMethods(clazz, methodName, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (reward) {
+                        AdPlayback.noteReward();
+                    } else {
+                        AdPlayback.end("ad closed");
+                    }
+                }
+            });
         }
     }
 

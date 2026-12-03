@@ -1,6 +1,7 @@
 package cn.xylin.skiprewardad;
 
 import cn.xylin.skiprewardad.compat.XposedBridge;
+import cn.xylin.skiprewardad.hook.AdPlayback;
 import cn.xylin.skiprewardad.hook.ApplovinAdHook;
 import cn.xylin.skiprewardad.hook.BaiduAdHook;
 import cn.xylin.skiprewardad.hook.BaseHook;
@@ -27,6 +28,7 @@ public final class HookManager {
     }
 
     public static void install(HookEnv env) {
+        AdPlayback.install(env);
         BaseHook[] hooks = new BaseHook[] {
                 new GoogleAdHook1(env),
                 new GoogleRewardedInterstitialAdHook(env),

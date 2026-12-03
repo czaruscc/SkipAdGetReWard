@@ -24,16 +24,19 @@ public class BaiduAdHook extends BaseHook {
         XposedBridge.hookAllMethods(claza, "show", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                Object listener = findListener(param.thisObject);
-                if (listener == null) {
+                final Object adListener = findListener(param.thisObject);
+                if (adListener == null) {
                     return;
                 }
-                callMethod(listener, "onRewardVerify", true);
-                callMethod(listener, "playCompletion");
-                callMethod(listener, "onAdClose", 1F);
-                callMethod(listener, "onAdClose");
-                param.setResult(null);
-                log("Baidu", "reward delivered");
+                watchReward(adListener, "onRewardVerify");
+                watchAdEnd(adListener, "onAdClose");
+                AdPlayback.begin("Baidu", () -> {
+                    callMethod(adListener, "onRewardVerify", true);
+                    callMethod(adListener, "playCompletion");
+                    callMethod(adListener, "onAdClose", 1F);
+                    callMethod(adListener, "onAdClose");
+                });
+                log("Baidu", "ad started");
             }
         });
     }

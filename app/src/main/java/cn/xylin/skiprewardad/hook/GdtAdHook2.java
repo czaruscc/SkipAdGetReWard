@@ -9,9 +9,8 @@ import cn.xylin.skiprewardad.compat.XposedBridge;
 /**
  * Tencent GDT rewarded video ad (legacy RewardVideoAD).
  *
- * The old hook intercepted loadAD() and called onError() as part of the fake
- * success path. That made most apps believe the ad had failed. We now let the
- * real load happen and only replace show().
+ * The ad is started for real and the shared playback engine skips the video.
+ * The previous fake callbacks are kept only as a fallback for non-video ads.
  */
 public class GdtAdHook2 extends BaseHook {
     private Object listener;
@@ -57,16 +56,20 @@ public class GdtAdHook2 extends BaseHook {
                 if (listener == null) {
                     listener = getFieldByExactType(param.thisObject, clazb);
                 }
-                if (listener == null) {
+                final Object adListener = listener;
+                if (adListener == null) {
                     return;
                 }
-                callMethod(listener, "onADShow");
-                callMethod(listener, "onReward");
-                callMethod(listener, "onReward", new HashMap<String, Object>());
-                callMethod(listener, "onVideoComplete");
-                callMethod(listener, "onADClose");
-                param.setResult(null);
-                log("GDT", "reward delivered");
+                watchReward(adListener, "onReward");
+                watchAdEnd(adListener, "onADClose");
+                AdPlayback.begin("GDT", () -> {
+                    callMethod(adListener, "onADShow");
+                    callMethod(adListener, "onReward");
+                    callMethod(adListener, "onReward", new HashMap<String, Object>());
+                    callMethod(adListener, "onVideoComplete");
+                    callMethod(adListener, "onADClose");
+                });
+                log("GDT", "ad started");
             }
         });
     }

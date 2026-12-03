@@ -12,10 +12,13 @@ SDKs. It's still GPL-2.0, same as the original.
 - Moved to libxposed API 102. The old API 82 version doesn't build on current
   Android Studio anymore.
 - Updated the build: AGP 9.5.3, Gradle 9.6, JDK 21, SDK 37.
+- Rewarded ads now actually open. The module fast-forwards the ad video
+  (MediaPlayer, VideoView, ExoPlayer, IjkPlayer), so the SDK finishes the view
+  and gives the reward itself. The old fake callbacks are only a fallback for
+  ads without a video.
 - Fixed Google AdMob: the `== null` bug and the `RewardedAd.load()` skip that
   stopped `onAdLoaded` from firing.
-- Fixed GDT: it no longer calls `onError()` on success, and the reward is
-  delivered from `show()`.
+- Fixed GDT: it no longer calls `onError()` on success.
 - Made Pangle less fragile by using the public load/show API instead of private
   Activity methods.
 - Added Google Rewarded Interstitial, Vungle 7+, Unity Ads 4.x and the newer
@@ -48,7 +51,7 @@ Fusion are best-effort.
 ## Notes
 
 This only works with a current LSPosed that supports libxposed API 101/102. Old
-EdXposed/TaiChi won't work. It also won't help if the app checks the ad on its
-server. And it's for testing/educational use — ads pay for the apps.
+EdXposed/TaiChi won't work. It also won't help if the app verifies the view on
+its own server. And it's for testing/educational use — ads pay for the apps.
 
 Original project: [LinYuLuo/SkipRewardAd](https://github.com/LinYuLuo/SkipRewardAd).

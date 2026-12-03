@@ -15,9 +15,9 @@ import cn.xylin.skiprewardad.compat.XposedHelpers;
 /**
  * Google Mobile Ads (AdMob) rewarded ads.
  *
- * The old implementation skipped RewardedAd.load() and therefore never
- * delivered onAdLoaded to the app. We now let the SDK load normally and only
- * intercept show(), where the reward listener is available.
+ * The ad is started normally so the SDK keeps a valid show state, then the
+ * shared playback engine fast-forwards the video. If the ad turns out to have
+ * no video, the old callback path is used as a fallback.
  */
 public class GoogleAdHook1 extends BaseHook {
     private Object defaultReward;
@@ -68,14 +68,18 @@ public class GoogleAdHook1 extends BaseHook {
                 if (listener == null) {
                     return;
                 }
-                Object callback = fullScreenCallbacks.get(param.thisObject);
-                callMethod(callback, "onAdShowedFullScreenContent");
-                if (defaultReward != null) {
-                    callMethod(listener, "onUserEarnedReward", defaultReward);
-                }
-                callMethod(callback, "onAdDismissedFullScreenContent");
-                param.setResult(null);
-                log(rewardTag(), "reward delivered");
+                final Object rewardListener = listener;
+                final Object ad = param.thisObject;
+                final Object callback = fullScreenCallbacks.get(ad);
+                watchReward(rewardListener, "onUserEarnedReward");
+                AdPlayback.begin(rewardTag(), () -> {
+                    callMethod(callback, "onAdShowedFullScreenContent");
+                    if (defaultReward != null) {
+                        callMethod(rewardListener, "onUserEarnedReward", defaultReward);
+                    }
+                    callMethod(callback, "onAdDismissedFullScreenContent");
+                });
+                log(rewardTag(), "ad started");
             }
         });
     }

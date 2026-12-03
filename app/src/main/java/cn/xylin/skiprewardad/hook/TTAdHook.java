@@ -113,12 +113,15 @@ public class TTAdHook extends BaseHook {
         XposedBridge.hookAllMethods(clazz, "showRewardVideoAd", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                if (listener == null) {
+                final Object adListener = listener;
+                if (adListener == null) {
                     return;
                 }
-                deliverReward(param.thisObject);
-                param.setResult(null);
-                log("Pangle", "reward delivered");
+                final Object ad = param.thisObject;
+                watchReward(adListener, "onRewardArrived", "onRewardVerify");
+                watchAdEnd(adListener, "onAdClose");
+                AdPlayback.begin("Pangle", () -> deliverReward(adListener, ad));
+                log("Pangle", "ad started");
             }
         });
     }
@@ -160,22 +163,22 @@ public class TTAdHook extends BaseHook {
         });
     }
 
-    private void deliverReward(Object ad) {
-        callMethod(listener, "onAdShow");
-        callMethod(listener, "onAdVideoBarClick");
-        callMethod(listener, "onRewardVerify", true, 1, "reward", 0, "");
-        callMethod(listener, "onRewardVerify", true, 1, "reward", 0);
-        callMethod(listener, "onRewardVerify", true, 1, "reward");
+    private void deliverReward(Object adListener, Object ad) {
+        callMethod(adListener, "onAdShow");
+        callMethod(adListener, "onAdVideoBarClick");
+        callMethod(adListener, "onRewardVerify", true, 1, "reward", 0, "");
+        callMethod(adListener, "onRewardVerify", true, 1, "reward", 0);
+        callMethod(adListener, "onRewardVerify", true, 1, "reward");
 
         Bundle bundle = new Bundle();
         bundle.putBoolean("callback_extra_key_reward_valid", true);
         bundle.putBoolean("callback_extra_key_video_complete_reward", true);
         bundle.putInt("callback_extra_key_reward_type", 0);
-        callMethod(listener, "onRewardArrived", true, 0, bundle);
+        callMethod(adListener, "onRewardArrived", true, 0, bundle);
 
-        callMethod(listener, "onVideoComplete");
-        callMethod(listener, "onVideoComplete", ad);
-        callMethod(listener, "onAdClose");
-        callMethod(listener, "onAdClose", ad);
+        callMethod(adListener, "onVideoComplete");
+        callMethod(adListener, "onVideoComplete", ad);
+        callMethod(adListener, "onAdClose");
+        callMethod(adListener, "onAdClose", ad);
     }
 }

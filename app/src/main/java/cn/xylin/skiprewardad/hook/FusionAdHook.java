@@ -1,16 +1,18 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.content.Context;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
+import cn.xylin.skiprewardad.compat.XposedBridge;
 
 /**
- * 未测试是否有效
+ * Leyou Fusion rewarded ads. This SDK is less common and its API has changed
+ * over time, so the hook is intentionally best-effort.
  */
 public class FusionAdHook extends BaseHook {
-    public FusionAdHook(Context ctx) {
-        super(ctx);
+    public FusionAdHook(HookEnv env) {
+        super(env);
     }
+
     @Override
     protected void runHook() throws Throwable {
         claza = findClass("com.leyou.fusionsdk.FusionAdSDK");
@@ -18,34 +20,22 @@ public class FusionAdHook extends BaseHook {
         if (claza == null || clazb == null) {
             return;
         }
+
         XposedBridge.hookAllMethods(claza, "loadRewardVideoAd", new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                for (Object obj : param.args) {
-                    if (!clazb.isInstance(obj)) {
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (!clazb.isInstance(arg)) {
                         continue;
                     }
-                    callMethod(obj, "onReward", "");
-                    log("Fusion-发放奖励");
+                    callMethod(arg, "onReward", "");
+                    callMethod(arg, "onVideoComplete");
+                    callMethod(arg, "onAdClose");
                     param.setResult(null);
+                    log("Fusion", "reward delivered");
                     return;
                 }
             }
         });
-    }
-    
-    @Override
-    protected String targetPackageName() {
-        return null;
-    }
-    
-    @Override
-    protected boolean isTarget() {
-        return true;
-    }
-    
-    @Override
-    protected boolean isDebug() {
-        return true;
     }
 }

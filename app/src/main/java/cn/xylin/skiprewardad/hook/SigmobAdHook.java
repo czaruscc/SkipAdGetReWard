@@ -1,51 +1,78 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.content.Context;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
+import cn.xylin.skiprewardad.compat.XposedBridge;
+import cn.xylin.skiprewardad.compat.XposedHelpers;
 
 /**
- * 未测试是否有效
+ * Sigmob rewarded ads.
  */
 public class SigmobAdHook extends BaseHook {
     private String adId;
     private Object rewardInfo;
-    public SigmobAdHook(Context ctx) {
-        super(ctx);
+
+    public SigmobAdHook(HookEnv env) {
+        super(env);
     }
+
     @Override
     protected void runHook() throws Throwable {
         claza = findClass("com.sigmob.windad.rewardVideo.WindRewardVideoAd");
         clazb = findClass("com.sigmob.windad.rewardVideo.WindRewardInfo");
-        if (claza == null || clazb == null) {
+        if (claza == null) {
             return;
         }
-        rewardInfo = XposedHelpers.newInstance(clazb, true);
-        XposedHelpers.findAndHookMethod(claza, "onVideoAdLoadSuccess", String.class, new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                adId = (String) param.args[0];
-            }
-        });
+        if (clazb != null) {
+            rewardInfo = createRewardInfo(clazb);
+        }
+
+        // The load callback is only used to remember the ad id for the reward
+        // callbacks. If this SDK version exposes it under a different name we
+        // must still install the show() hook, so never let this abort the hook.
+        try {
+            XposedHelpers.findAndHookMethod(claza, "onVideoAdLoadSuccess", String.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (param.args.length > 0 && param.args[0] instanceof String) {
+                                adId = (String) param.args[0];
+                            }
+                        }
+                    });
+        } catch (Throwable throwable) {
+            log("Sigmob load callback unavailable: " + throwable);
+        }
+
         XposedBridge.hookAllMethods(claza, "show", new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+            protected void beforeHookedMethod(MethodHookParam param) {
                 callMethod(param.thisObject, "onVideoAdPlayStart", adId);
-                callMethod(param.thisObject, "onVideoAdPlayComplete", rewardInfo, adId);
+                if (rewardInfo != null) {
+                    callMethod(param.thisObject, "onVideoAdPlayComplete", rewardInfo, adId);
+                } else {
+                    callMethod(param.thisObject, "onVideoAdPlayComplete", adId);
+                }
                 callMethod(param.thisObject, "onVideoAdPlayEnd", adId);
                 callMethod(param.thisObject, "onVideoAdClosed", adId);
-                log("SigmobAd-发放奖励");
                 param.setResult(true);
+                log("Sigmob", "reward delivered");
             }
         });
     }
-    @Override
-    protected String targetPackageName() {
+
+    private Object createRewardInfo(Class<?> clazz) {
+        Object[][] candidates = new Object[][] {
+                {true},
+                {true, ""},
+                {true, 0}
+        };
+        for (Object[] candidate : candidates) {
+            try {
+                return XposedHelpers.newInstance(clazz, candidate);
+            } catch (Throwable ignored) {
+            }
+        }
         return null;
-    }
-    @Override
-    protected boolean isTarget() {
-        return true;
     }
 }

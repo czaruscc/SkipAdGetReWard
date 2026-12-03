@@ -1,82 +1,146 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.content.Context;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
+import cn.xylin.skiprewardad.compat.XposedBridge;
+import cn.xylin.skiprewardad.compat.XposedHelpers;
+
+/**
+ * Google Mobile Ads (AdMob) rewarded ads.
+ *
+ * The old implementation skipped RewardedAd.load() and therefore never
+ * delivered onAdLoaded to the app. We now let the SDK load normally and only
+ * intercept show(), where the reward listener is available.
+ */
 public class GoogleAdHook1 extends BaseHook {
-    private Object defReward, listener;
-    private Class<?> clazc;
-    public GoogleAdHook1(Context ctx) {
-        super(ctx);
+    private Object defaultReward;
+    private Class<?> rewardListenerClass;
+    private final Map<Object, Object> fullScreenCallbacks =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    public GoogleAdHook1(HookEnv env) {
+        super(env);
     }
+
+    protected String adClassName() {
+        return "com.google.android.gms.ads.rewarded.RewardedAd";
+    }
+
+    protected String rewardTag() {
+        return "GoogleAd";
+    }
+
     @Override
     protected void runHook() throws Throwable {
-        try {
-            defReward = findClass("com.google.android.gms.ads.rewarded.RewardItem").getDeclaredField("DEFAULT_REWARD").get(null);
-        } catch (Throwable ignore) {
+        claza = findClass(adClassName());
+        rewardListenerClass = findClass("com.google.android.gms.ads.OnUserEarnedRewardListener");
+        if (claza == null || rewardListenerClass == null) {
             return;
         }
-        claza = findClass("com.google.android.gms.ads.rewarded.RewardedAd");
-        clazb = findClass("com.google.android.gms.ads.rewarded.RewardedAdLoadCallback");
-        clazc = findClass("com.google.android.gms.ads.OnUserEarnedRewardListener");
-        if (claza == null || clazb == null || clazc == null) {
-            return;
-        }
-        XposedBridge.hookAllMethods(claza, "load", new XC_MethodHook() {
+        defaultReward = createDefaultReward();
+
+        XposedBridge.hookAllMethods(claza, "setFullScreenContentCallback", new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                for (Object obj : param.args) {
-                    if (!clazb.isInstance(obj) || isHooked(clazb.getName())) {
-                        continue;
-                    }
-                    XposedBridge.hookAllMethods(obj.getClass(), "onAdLoaded", new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                            if (param.args.length == 0 || param.args[0] == null) {
-                                return;
-                            }
-                            Class<?> clazz = param.args[0].getClass();
-                            if (isHooked(clazz.getName())) {
-                                return;
-                            }
-                            XposedBridge.hookAllMethods(clazz, "setFullScreenContentCallback", new XC_MethodHook() {
-                                @Override
-                                protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                                    if (param.args.length == 1 && param.args[0] == null) {
-                                        listener = param.args[0];
-                                    }
-                                }
-                            });
-                            XposedBridge.hookAllMethods(clazz, "show", new XC_MethodHook() {
-                                @Override
-                                protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                                    if (listener != null) {
-                                        for (Object obj : param.args) {
-                                            if (clazc.isInstance(obj)) {
-                                                callMethod(listener, "onAdShowedFullScreenContent");
-                                                callMethod(obj, "onUserEarnedReward", defReward);
-                                                callMethod(listener, "onAdDismissedFullScreenContent");
-                                                param.setResult(null);
-                                                log("GoogleAd1-发放奖励");
-                                            }
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    });
-                    break;
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (param.args.length == 1 && param.args[0] != null) {
+                    fullScreenCallbacks.put(param.thisObject, param.args[0]);
                 }
             }
         });
+
+        XposedBridge.hookAllMethods(claza, "show", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                Object listener = null;
+                for (Object arg : param.args) {
+                    if (rewardListenerClass.isInstance(arg)) {
+                        listener = arg;
+                        break;
+                    }
+                }
+                if (listener == null) {
+                    return;
+                }
+                Object callback = fullScreenCallbacks.get(param.thisObject);
+                callMethod(callback, "onAdShowedFullScreenContent");
+                if (defaultReward != null) {
+                    callMethod(listener, "onUserEarnedReward", defaultReward);
+                }
+                callMethod(callback, "onAdDismissedFullScreenContent");
+                param.setResult(null);
+                log(rewardTag(), "reward delivered");
+            }
+        });
     }
-    @Override
-    protected String targetPackageName() {
-        return null;
-    }
-    @Override
-    protected boolean isTarget() {
-        return true;
+
+    private Object createDefaultReward() {
+        Class<?> rewardItem = findClass("com.google.android.gms.ads.rewarded.RewardItem");
+        if (rewardItem == null) {
+            return null;
+        }
+        try {
+            Field field = rewardItem.getDeclaredField("DEFAULT_REWARD");
+            field.setAccessible(true);
+            Object value = field.get(null);
+            if (value != null) {
+                return value;
+            }
+        } catch (Throwable ignored) {
+        }
+        for (String methodName : new String[] {"createDefault", "getDefault"}) {
+            try {
+                Method method = rewardItem.getDeclaredMethod(methodName);
+                method.setAccessible(true);
+                Object value = method.invoke(null);
+                if (value != null) {
+                    return value;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (rewardItem.isInterface()) {
+            ClassLoader loader = rewardItem.getClassLoader();
+            if (loader == null) {
+                loader = GoogleAdHook1.class.getClassLoader();
+            }
+            return Proxy.newProxyInstance(loader, new Class<?>[] {rewardItem},
+                    (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "getAmount":
+                                return 1;
+                            case "getType":
+                                return "";
+                            case "toString":
+                                return "SkipRewardAd";
+                            case "hashCode":
+                                return System.identityHashCode(proxy);
+                            case "equals":
+                                return args != null && args.length == 1 && proxy == args[0];
+                            default:
+                                Class<?> returnType = method.getReturnType();
+                                if (returnType == boolean.class) return false;
+                                if (returnType == int.class) return 0;
+                                if (returnType == long.class) return 0L;
+                                if (returnType == float.class) return 0F;
+                                if (returnType == double.class) return 0D;
+                                if (returnType == short.class) return (short) 0;
+                                if (returnType == byte.class) return (byte) 0;
+                                if (returnType == char.class) return (char) 0;
+                                return null;
+                        }
+                    });
+        }
+        try {
+            return XposedHelpers.newInstance(rewardItem);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 }

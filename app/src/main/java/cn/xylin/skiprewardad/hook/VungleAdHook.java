@@ -1,13 +1,17 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.content.Context;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
+import cn.xylin.skiprewardad.compat.XposedBridge;
 
+/**
+ * Legacy Vungle SDK (com.vungle.warren).
+ */
 public class VungleAdHook extends BaseHook {
-    public VungleAdHook(Context ctx) {
-        super(ctx);
+    public VungleAdHook(HookEnv env) {
+        super(env);
     }
+
     @Override
     protected void runHook() throws Throwable {
         claza = findClass("com.vungle.warren.Vungle");
@@ -15,31 +19,31 @@ public class VungleAdHook extends BaseHook {
         if (claza == null || clazb == null) {
             return;
         }
+
         XposedBridge.hookAllMethods(claza, "playAd", new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                String id = param.args[0].toString();
-                for (Object obj : param.args) {
-                    if (clazb.isInstance(obj)) {
-                        callMethod(obj, "creativeId", id);
-                        callMethod(obj, "onAdStart", id);
-                        callMethod(obj, "onAdViewed", id);
-                        callMethod(obj, "onAdRewarded", id);
-                        callMethod(obj, "onAdEnd", id);
-                        callMethod(obj, "onAdEnd", id, true, false);
-                        param.setResult(null);
-                        log("VungleAd-发放奖励");
+            protected void beforeHookedMethod(MethodHookParam param) {
+                String id = "";
+                for (Object arg : param.args) {
+                    if (arg instanceof String) {
+                        id = (String) arg;
+                        break;
                     }
+                }
+                for (Object arg : param.args) {
+                    if (!clazb.isInstance(arg)) {
+                        continue;
+                    }
+                    callMethod(arg, "creativeId", id);
+                    callMethod(arg, "onAdStart", id);
+                    callMethod(arg, "onAdViewed", id);
+                    callMethod(arg, "onAdRewarded", id);
+                    callMethod(arg, "onAdEnd", id);
+                    callMethod(arg, "onAdEnd", id, true, false);
+                    param.setResult(null);
+                    log("Vungle-legacy", "reward delivered");
                 }
             }
         });
-    }
-    @Override
-    protected String targetPackageName() {
-        return null;
-    }
-    @Override
-    protected boolean isTarget() {
-        return true;
     }
 }

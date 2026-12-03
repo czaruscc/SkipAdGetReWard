@@ -1,58 +1,82 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.content.Context;
-import java.lang.reflect.Field;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedHelpers;
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
+import cn.xylin.skiprewardad.compat.XposedBridge;
+import cn.xylin.skiprewardad.compat.XposedHelpers;
 
+/**
+ * Tencent GDT Tangram rewarded ad (newer com.qq.e.tg package).
+ */
 public class GdtAdHook1 extends BaseHook {
-    public GdtAdHook1(Context ctx) {
-        super(ctx);
+    private Object listener;
+    private Object rewardResult;
+
+    public GdtAdHook1(HookEnv env) {
+        super(env);
     }
-    
+
     @Override
     protected void runHook() throws Throwable {
         claza = findClass("com.qq.e.tg.rewardAD.TangramRewardAD");
-        if (claza == null) {
+        clazb = findClass("com.qq.e.tg.rewardAD.TangramRewardADListener");
+        if (claza == null || clazb == null) {
             return;
         }
-        Field targetField = XposedHelpers.findFirstFieldByExactType(
-                claza,
-                findClass("com.qq.e.tg.rewardAD.TangramRewardADListener")
-        );
-        if (targetField == null) {
-            return;
-        }
-        Object result = XposedHelpers.newInstance(findClass("com.qq.e.tg.rewardAD.RewardResult"));
-        Object err = XposedHelpers.newInstance(findClass("com.qq.e.comm.util.AdError"));
-        if (result == null || err == null) {
-            return;
-        }
-        XposedHelpers.findAndHookMethod(claza, "loadAD", new XC_MethodHook() {
+        rewardResult = createRewardResult();
+
+        XC_MethodHook capture = new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                Object adListener = XposedHelpers.getObjectField(param.thisObject, targetField.getName());
-                getHandler().post(() -> {
-                    callMethod(adListener, "onADLoad");
-                    callMethod(adListener, "onReward");
-                    callMethod(adListener, "onReward", result);
-                    callMethod(adListener, "onVideoComplete");
-                    callMethod(adListener, "onADClose");
-                    callMethod(adListener, "onError", err);
-                    log("GDT1-发放奖励");
-                });
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (clazb.isInstance(arg)) {
+                        listener = arg;
+                        return;
+                    }
+                }
+            }
+        };
+        XposedBridge.hookAllMethods(claza, "setRewardAdListener", capture);
+        XposedBridge.hookAllMethods(claza, "setListener", capture);
+        XposedBridge.hookAllMethods(claza, "setTangramRewardAdListener", capture);
+
+        XposedBridge.hookAllMethods(claza, "show", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (listener == null) {
+                    listener = getFieldByExactType(param.thisObject, clazb);
+                }
+                if (listener == null) {
+                    return;
+                }
+                callMethod(listener, "onADShow");
+                callMethod(listener, "onReward");
+                if (rewardResult != null) {
+                    callMethod(listener, "onReward", rewardResult);
+                }
+                callMethod(listener, "onVideoComplete");
+                callMethod(listener, "onADClose");
                 param.setResult(null);
+                log("GDT-Tangram", "reward delivered");
             }
         });
     }
-    
-    @Override
-    protected String targetPackageName() {
+
+    private Object createRewardResult() {
+        String[] names = {
+                "com.qq.e.tg.rewardAD.RewardResult",
+                "com.qq.e.tg.rewardAD.TangramRewardResult"
+        };
+        for (String name : names) {
+            Class<?> clazz = findClass(name);
+            if (clazz == null) {
+                continue;
+            }
+            try {
+                return XposedHelpers.newInstance(clazz);
+            } catch (Throwable ignored) {
+            }
+        }
         return null;
-    }
-    
-    @Override
-    protected boolean isTarget() {
-        return true;
     }
 }

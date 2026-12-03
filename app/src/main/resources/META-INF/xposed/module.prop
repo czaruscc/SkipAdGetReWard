@@ -1,0 +1,8 @@
+# Modern Xposed module configuration (libxposed API 101+).
+# minApiVersion 101 is required for the modern entry point.
+# targetApiVersion 102 targets the latest stable API.
+minApiVersion=101
+targetApiVersion=102
+# The module is useful for any app that bundles a supported ad SDK, so the
+# user must be able to select arbitrary apps in LSPosed.
+staticScope=false

@@ -1,35 +1,99 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.content.Context;
-import java.util.Collections;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
+
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
+import cn.xylin.skiprewardad.compat.XposedBridge;
+import cn.xylin.skiprewardad.compat.XposedHelpers;
 
 /**
- * 未测试是否有效
+ * Kuaishou (快手) rewarded ads.
  */
 public class KsAdHook extends BaseHook {
-    private XC_MethodHook showRewardHook;
     private Object listener;
-    private Class<?> clazc;
-    public KsAdHook(Context ctx) {
-        super(ctx);
+    private Class<?> interactionListenerClass;
+
+    public KsAdHook(HookEnv env) {
+        super(env);
     }
+
     @Override
     protected void runHook() throws Throwable {
         claza = findClass("com.kwad.sdk.KsAdSDKImpl");
         clazb = findClass("com.kwad.sdk.api.KsLoadManager$RewardVideoAdListener");
-        clazc = findClass("com.kwad.sdk.api.KsRewardVideoAd$RewardAdInteractionListener");
-        if (claza == null || clazb == null || clazc == null) {
+        interactionListenerClass = findClass(
+                "com.kwad.sdk.api.KsRewardVideoAd$RewardAdInteractionListener");
+        if (claza == null || clazb == null || interactionListenerClass == null) {
             return;
         }
-        showRewardHook = new XC_MethodHook() {
+
+        XposedHelpers.findAndHookMethod(claza, "getAdManager", new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+            protected void afterHookedMethod(MethodHookParam param) {
+                Object adManager = param.getResult();
+                if (adManager == null || isHooked("ks-manager:" + adManager.getClass().getName())) {
+                    return;
+                }
+                hookAdManager(adManager.getClass());
+            }
+        });
+    }
+
+    private void hookAdManager(Class<?> clazz) {
+        XposedBridge.hookAllMethods(clazz, "loadRewardVideoAd", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (clazb.isInstance(arg)) {
+                        hookLoadListener(arg);
+                    }
+                }
+            }
+        });
+    }
+
+    private void hookLoadListener(Object loadListener) {
+        Class<?> clazz = loadListener.getClass();
+        if (isHooked("ks-load:" + clazz.getName())) {
+            return;
+        }
+        XposedBridge.hookAllMethods(clazz, "onRewardVideoAdLoad", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (param.args.length == 0 || !(param.args[0] instanceof List)) {
+                    return;
+                }
+                List<?> ads = (List<?>) param.args[0];
+                if (ads.isEmpty()) {
+                    return;
+                }
+                Object ad = ads.get(0);
+                if (ad != null) {
+                    hookAd(ad.getClass());
+                }
+            }
+        });
+    }
+
+    private void hookAd(Class<?> clazz) {
+        if (isHooked("ks-ad:" + clazz.getName())) {
+            return;
+        }
+        XposedBridge.hookAllMethods(clazz, "setRewardAdInteractionListener", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (interactionListenerClass.isInstance(arg)) {
+                        listener = arg;
+                        return;
+                    }
+                }
+            }
+        });
+        XposedBridge.hookAllMethods(clazz, "showRewardVideoAd", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
                 if (listener == null) {
                     return;
                 }
@@ -40,67 +104,8 @@ public class KsAdHook extends BaseHook {
                 callMethod(listener, "onVideoPlayEnd");
                 callMethod(listener, "onPageDismiss");
                 param.setResult(null);
-                log("KsAd-发放奖励");
-            }
-        };
-        XposedHelpers.findAndHookMethod(claza, "getAdManager", new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                Object result = param.getResult();
-                if (result == null || isHooked(result.getClass().getName())) {
-                    return;
-                }
-                XposedBridge.hookAllMethods(result.getClass(), "loadRewardVideoAd", new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        for (Object obj : param.args) {
-                            if (!clazb.isInstance(obj) || isHooked(obj.getClass().getName())) {
-                                continue;
-                            }
-                            XposedHelpers.findAndHookMethod(obj.getClass(),
-                                    "onRewardVideoAdLoad",
-                                    List.class,
-                                    new XC_MethodHook() {
-                                        @Override
-                                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                                            if (param.args[0] instanceof List && !((List<?>) param.args[0]).isEmpty()) {
-                                                Class<?> target = ((List<?>) param.args[0]).get(0).getClass();
-                                                if (isHooked(target.getName())) {
-                                                    return;
-                                                }
-                                                XposedBridge.hookAllMethods(target,
-                                                        "setRewardAdInteractionListener",
-                                                        new XC_MethodHook() {
-                                                            @Override
-                                                            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                                                                for (Object obj : param.args) {
-                                                                    if (clazc.isInstance(obj)) {
-                                                                        listener = obj;
-                                                                        return;
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                );
-                                                XposedBridge.hookAllMethods(target, "showRewardVideoAd", showRewardHook);
-                                            }
-                                        }
-                                    }
-                            );
-                            return;
-                        }
-                    }
-                });
+                log("Kuaishou", "reward delivered");
             }
         });
-    }
-    
-    @Override
-    protected boolean isTarget() {
-        return true;
-    }
-    @Override
-    protected String targetPackageName() {
-        return null;
     }
 }

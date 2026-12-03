@@ -1,32 +1,38 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.content.Context;
 import java.lang.reflect.Method;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
+
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
+import cn.xylin.skiprewardad.compat.XposedBridge;
 
 /**
- * 未测试是否有效
+ * Legacy Unity Ads listener API (Unity Ads 3.x / early 4.x).
  */
 public class UnityAdHook1 extends BaseHook {
-    protected Object listener, fakeEnum;
-    public UnityAdHook1(Context ctx) {
-        super(ctx);
+    protected Object listener;
+    protected Object fakeEnum;
+
+    public UnityAdHook1(HookEnv env) {
+        super(env);
     }
+
     @Override
     protected void runHook() throws Throwable {
         claza = findClass("com.unity3d.ads.properties.AdsProperties");
         clazb = findClass("com.unity3d.ads.IUnityAdsListener");
         Method target = getOpenMethod();
-        if (claza == null || clazb == null || target == null || !getFakeEnum("com.unity3d.ads.UnityAds$FinishState")) {
+        if (claza == null || clazb == null || target == null
+                || !getFakeEnum("com.unity3d.ads.UnityAds$FinishState")) {
             return;
         }
+
         XC_MethodHook listenerHook = new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                for (Object obj : param.args) {
-                    if (clazb.isInstance(obj)) {
-                        listener = obj;
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (clazb.isInstance(arg)) {
+                        listener = arg;
                         return;
                     }
                 }
@@ -34,14 +40,16 @@ public class UnityAdHook1 extends BaseHook {
         };
         XposedBridge.hookAllMethods(claza, "setListener", listenerHook);
         XposedBridge.hookAllMethods(claza, "addListener", listenerHook);
+
         XposedBridge.hookMethod(target, new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+            protected void beforeHookedMethod(MethodHookParam param) {
                 if (listener == null) {
                     return;
                 }
                 for (int i = 0; i < param.args.length - 1; i++) {
-                    if (!(param.args[i] instanceof Boolean) || !(param.args[i + 1] instanceof Boolean)) {
+                    if (!(param.args[i] instanceof Boolean)
+                            || !(param.args[i + 1] instanceof Boolean)) {
                         continue;
                     }
                     if (((Boolean) param.args[i]) && !((Boolean) param.args[i + 1])) {
@@ -51,26 +59,27 @@ public class UnityAdHook1 extends BaseHook {
                         if (param.args[0] instanceof Integer) {
                             param.args[0] = null;
                         }
-                        log("UnityAd1-发放奖励");
+                        log("UnityAds-legacy", "reward delivered");
                     }
                 }
             }
         });
     }
-    
+
     protected boolean getFakeEnum(String className) {
         Class<?> clazz = findClass(className);
-        if (clazz.isEnum()) {
-            for (Object obj : clazz.getEnumConstants()) {
-                if ("COMPLETED".equals(obj.toString())) {
-                    fakeEnum = obj;
-                    return true;
-                }
+        if (clazz == null || !clazz.isEnum()) {
+            return false;
+        }
+        for (Object value : clazz.getEnumConstants()) {
+            if ("COMPLETED".equals(value.toString())) {
+                fakeEnum = value;
+                return true;
             }
         }
-        return fakeEnum == null;
+        return false;
     }
-    
+
     protected Method getOpenMethod() {
         Class<?> clazz = findClass("com.unity3d.services.ads.api.AdUnit");
         if (clazz == null) {
@@ -81,19 +90,14 @@ public class UnityAdHook1 extends BaseHook {
             if (!"open".equals(method.getName())) {
                 continue;
             }
-            if (target == null || target.getParameterTypes().length < method.getParameterTypes().length) {
+            if (target == null
+                    || target.getParameterTypes().length < method.getParameterTypes().length) {
                 target = method;
             }
         }
+        if (target != null) {
+            target.setAccessible(true);
+        }
         return target;
-    }
-    
-    @Override
-    protected boolean isTarget() {
-        return true;
-    }
-    @Override
-    protected String targetPackageName() {
-        return null;
     }
 }

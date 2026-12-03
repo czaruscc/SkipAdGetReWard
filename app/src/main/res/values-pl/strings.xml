@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_desc">Pomija reklamy wideo z nagrodą i od razu przyznaje nagrodę. Wymaga LSPosed z libxposed API 101+.</string>
+</resources>

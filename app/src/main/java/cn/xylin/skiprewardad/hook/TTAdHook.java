@@ -1,114 +1,181 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.app.Activity;
-import android.content.Context;
 import android.os.Bundle;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
 
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XC_MethodHook;
+import cn.xylin.skiprewardad.compat.XposedBridge;
+import cn.xylin.skiprewardad.compat.XposedHelpers;
+
+/**
+ * Pangle / ByteDance (穿山甲) rewarded ads.
+ *
+ * Instead of relying on private methods inside a specific activity version,
+ * this implementation hooks the public load/show API and the concrete
+ * TTRewardVideoAd implementation as soon as the SDK loads it.
+ */
 public class TTAdHook extends BaseHook {
-    private static final String BASE_ACT = "TTBaseVideoActivity";
-    private static final String REWARD_ACT_1 = "TTRewardVideoActivity";
-    private static final String REWARD_ACT_2 = "TTRewardVideoLandscapeActivity";
-    private int hash;
-    private Bundle fakeBundle;
-    private Method upload, listener;
-    
-    public TTAdHook(Context ctx) {
-        super(ctx);
+    private Class<?> ttRewardVideoAdClass;
+    private Class<?> interactionListenerClass;
+    private Class<?> loadListenerClass;
+    private Object listener;
+    private boolean classLoaderHooked;
+
+    public TTAdHook(HookEnv env) {
+        super(env);
     }
-    
+
     @Override
     protected void runHook() throws Throwable {
-        if (findClass("com.bytedance.sdk.openadsdk.TTRewardVideoAd") == null) {
+        ttRewardVideoAdClass = findClass("com.bytedance.sdk.openadsdk.TTRewardVideoAd");
+        interactionListenerClass = findClass(
+                "com.bytedance.sdk.openadsdk.TTRewardVideoAd$RewardAdInteractionListener");
+        loadListenerClass = findClass(
+                "com.bytedance.sdk.openadsdk.TTAdNative$RewardVideoAdListener");
+        if (ttRewardVideoAdClass == null) {
             return;
         }
-        fakeBundle = new Bundle();
-        fakeBundle.putBoolean("callback_extra_key_reward_valid", true);
-        fakeBundle.putBoolean("callback_extra_key_video_complete_reward", true);
-        XposedHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, new XC_MethodHook() {
+
+        // Preferred path: the public API implementation is usually present and
+        // unobfuscated. Hooking it lets us capture the app's load listener and
+        // then the concrete ad object.
+        hookNative(findClass("com.bytedance.sdk.openadsdk.TTAdNativeImpl"));
+        hookAdClass(findClass("com.bytedance.sdk.openadsdk.TTRewardVideoAdImpl"));
+
+        // Fallback for obfuscated/renamed SDK builds: discover concrete classes
+        // while they are being loaded.
+        if (!classLoaderHooked) {
+            classLoaderHooked = true;
+            try {
+                XposedHelpers.findAndHookMethod(ClassLoader.class, "loadClass",
+                        String.class, boolean.class, new XC_MethodHook() {
+                            @Override
+                            protected void afterHookedMethod(MethodHookParam param) {
+                                String name = (String) param.args[0];
+                                if (name == null || !name.startsWith("com.bytedance.sdk.openadsdk.")) {
+                                    return;
+                                }
+                                if (!name.contains("TTRewardVideoAd") && !name.contains("TTAdNative")) {
+                                    return;
+                                }
+                                Object result = param.getResult();
+                                if (!(result instanceof Class)) {
+                                    return;
+                                }
+                                Class<?> clazz = (Class<?>) result;
+                                if (clazz.isInterface() || clazz == ttRewardVideoAdClass) {
+                                    return;
+                                }
+                                if (name.contains("Native")) {
+                                    hookNative(clazz);
+                                } else {
+                                    hookAdClass(clazz);
+                                }
+                            }
+                        });
+            } catch (Throwable throwable) {
+                log("Pangle classloader discovery unavailable: " + throwable);
+            }
+        }
+    }
+
+    private void hookNative(Class<?> clazz) {
+        if (clazz == null || clazz.isInterface() || isHooked("tt-native:" + clazz.getName())) {
+            return;
+        }
+        XposedBridge.hookAllMethods(clazz, "loadRewardVideoAd", new XC_MethodHook() {
             @Override
-            protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                String clsName = (String) param.args[0];
-                if (clsName.endsWith(BASE_ACT)) {
-                    Class<?> clazz = (Class<?>) param.getResult();
-                    XposedBridge.hookAllMethods(clazz, "onStart", new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                            String clsName = param.thisObject.getClass().getName();
-                            if (!clsName.endsWith(REWARD_ACT_1) && !clsName.endsWith(REWARD_ACT_2)) {
-                                return;
-                            }
-                            int hashCode = param.thisObject.hashCode();
-                            if (hashCode == hash) {
-                                return;
-                            }
-                            hash = hashCode;
-                            callReward(((Activity) param.thisObject));
-                        }
-                    });
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (isLoadListener(arg)) {
+                        hookLoadListener(arg);
+                    }
                 }
             }
         });
     }
-    
-    private boolean callReward(Activity act) {
-        try {
-            if (upload == null || listener == null) {
-                claza = act.getClass();
-                boolean isTarget = claza.getName().endsWith(REWARD_ACT_1);
-                do {
-                    if (isTarget) {
-                        Method[] methods = claza.getDeclaredMethods();
-                        for (Method method : methods) {
-                            if (!Modifier.isPrivate(method.getModifiers())) {
-                                continue;
-                            }
-                            Class<?>[] cls = method.getParameterTypes();
-                            if (cls.length == 2 && String.class.isAssignableFrom(cls[0]) && Bundle.class.isAssignableFrom(cls[1])) {
-                                listener = method;
-                                listener.setAccessible(true);
-                            } else if (cls.length == 1 && int.class.isAssignableFrom(cls[0])) {
-                                upload = method;
-                                upload.setAccessible(true);
-                            }
-                        }
-                        break;
-                    }
-                    claza = claza.getSuperclass();
-                    isTarget = claza != null && claza.getName().endsWith(REWARD_ACT_1);
-                } while (claza != null);
-            }
-            if (listener != null) {
-                listener.invoke(act, "onAdShow", null);
-                if (upload != null) {
-                    upload.invoke(act, 0);
-                }
-                fakeBundle.putInt("callback_extra_key_reward_type", 0);
-                listener.invoke(act, "onRewardVerify", fakeBundle);
-                fakeBundle.putInt("callback_extra_key_reward_type", 1);
-                listener.invoke(act, "onRewardArrived", fakeBundle);
-                listener.invoke(act, "onVideoComplete", null);
-                listener.invoke(act, "onAdClose", null);
-                act.finish();
-                log("TTAd-发放奖励");
-                return true;
-            }
-        } catch (Throwable ignore) {
+
+    private void hookAdClass(Class<?> clazz) {
+        if (clazz == null || clazz.isInterface() || isHooked("tt-ad:" + clazz.getName())) {
+            return;
         }
-        return false;
+        XposedBridge.hookAllMethods(clazz, "setRewardAdInteractionListener", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (isInteractionListener(arg)) {
+                        listener = arg;
+                        return;
+                    }
+                }
+            }
+        });
+        XposedBridge.hookAllMethods(clazz, "showRewardVideoAd", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (listener == null) {
+                    return;
+                }
+                deliverReward(param.thisObject);
+                param.setResult(null);
+                log("Pangle", "reward delivered");
+            }
+        });
     }
-    
-    @Override
-    protected String targetPackageName() {
-        return null;
+
+    private boolean isInteractionListener(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (interactionListenerClass != null) {
+            return interactionListenerClass.isInstance(value);
+        }
+        return value.getClass().getName().contains("RewardAdInteractionListener");
     }
-    
-    @Override
-    protected boolean isTarget() {
-        return true;
+
+    private boolean isLoadListener(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (loadListenerClass != null) {
+            return loadListenerClass.isInstance(value);
+        }
+        return value.getClass().getName().contains("RewardVideoAdListener");
+    }
+
+    private void hookLoadListener(Object loadListener) {
+        Class<?> clazz = loadListener.getClass();
+        if (isHooked("tt-load:" + clazz.getName())) {
+            return;
+        }
+        XposedBridge.hookAllMethods(clazz, "onRewardVideoAdLoad", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                for (Object arg : param.args) {
+                    if (arg != null && ttRewardVideoAdClass.isInstance(arg)) {
+                        hookAdClass(arg.getClass());
+                    }
+                }
+            }
+        });
+    }
+
+    private void deliverReward(Object ad) {
+        callMethod(listener, "onAdShow");
+        callMethod(listener, "onAdVideoBarClick");
+        callMethod(listener, "onRewardVerify", true, 1, "reward", 0, "");
+        callMethod(listener, "onRewardVerify", true, 1, "reward", 0);
+        callMethod(listener, "onRewardVerify", true, 1, "reward");
+
+        Bundle bundle = new Bundle();
+        bundle.putBoolean("callback_extra_key_reward_valid", true);
+        bundle.putBoolean("callback_extra_key_video_complete_reward", true);
+        bundle.putInt("callback_extra_key_reward_type", 0);
+        callMethod(listener, "onRewardArrived", true, 0, bundle);
+
+        callMethod(listener, "onVideoComplete");
+        callMethod(listener, "onVideoComplete", ad);
+        callMethod(listener, "onAdClose");
+        callMethod(listener, "onAdClose", ad);
     }
 }

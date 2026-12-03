@@ -1,97 +1,109 @@
 package cn.xylin.skiprewardad.hook;
 
-import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
+
+import cn.xylin.skiprewardad.HookEnv;
+import cn.xylin.skiprewardad.compat.XposedBridge;
+import cn.xylin.skiprewardad.compat.XposedHelpers;
 
 public abstract class BaseHook {
-    protected Context context;
-    protected Class<?> claza, clazb;
-    private StringBuffer buffer;
+    protected final HookEnv env;
+    protected Class<?> claza;
+    protected Class<?> clazb;
+
+    private final Set<String> hooked = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private Handler handler;
-    private Set<String> clsSet;
-    
-    public BaseHook(Context ctx) {
-        context = ctx;
+
+    protected BaseHook(HookEnv env) {
+        this.env = env;
+    }
+
+    public final void install() {
         try {
             if (isTarget()) {
                 runHook();
             }
-        } catch (Throwable e) {
-            log(e.getMessage());
+        } catch (Throwable throwable) {
+            log("install failed: " + throwable);
+            XposedBridge.log(throwable);
         }
     }
-    
+
     protected abstract void runHook() throws Throwable;
-    
-    protected abstract String targetPackageName();
-    
+
+    protected String targetPackageName() {
+        return null;
+    }
+
     protected boolean isTarget() {
-        return targetPackageName().equals(context.getPackageName());
+        String target = targetPackageName();
+        return target == null || target.equals(env.packageName);
     }
-    
+
     protected boolean isDebug() {
-        return false;
+        return true;
     }
-    
-    protected final boolean isHooked(String clsName) {
-        if (clsSet == null) {
-            clsSet = Collections.newSetFromMap(new ConcurrentHashMap<>(6));
-        } else if (clsSet.contains(clsName)) {
-            return true;
-        }
-        clsSet.add(clsName);
-        return false;
+
+    /**
+     * Returns true when the key was already registered. The first call registers
+     * it and returns false, matching the legacy helper's behaviour.
+     */
+    protected final boolean isHooked(String key) {
+        return !hooked.add(key);
     }
-    
+
     protected final boolean callMethod(Object target, String methodName, Object... params) {
+        if (target == null) {
+            return false;
+        }
         try {
             XposedHelpers.callMethod(target, methodName, params);
             return true;
-        } catch (Throwable ignore) {
+        } catch (Throwable ignored) {
+            return false;
         }
-        return false;
     }
-    
+
+    protected final Object getFieldByTypeSuffix(Object target, String suffix) {
+        return XposedHelpers.getObjectFieldIfExists(target, suffix);
+    }
+
+    protected final Object getFieldByExactType(Object target, Class<?> type) {
+        return XposedHelpers.getObjectFieldIfExists(target, type);
+    }
+
+    protected final Field findFieldByTypeSuffix(Object target, String suffix) {
+        return XposedHelpers.findFieldByTypeSuffix(target, suffix);
+    }
+
     protected final void log(Object... params) {
-        splitLog("", params);
-    }
-    
-    protected final void splitLog(String splitStr, Object... params) {
         if (!isDebug()) {
             return;
         }
-        if (buffer == null) {
-            buffer = new StringBuffer();
-        } else {
-            buffer.setLength(0);
-        }
-        int index = 1;
-        int count = params.length;
-        for (Object param : params) {
-            buffer.append(param);
-            if (index >= count) {
-                break;
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < params.length; i++) {
+            if (i > 0) {
+                builder.append(' ');
             }
-            buffer.append(splitStr);
-            index++;
+            builder.append(params[i]);
         }
-        XposedBridge.log(buffer.toString());
+        XposedBridge.log(builder.toString());
     }
-    
+
     protected final Handler getHandler() {
         if (handler == null) {
             handler = new Handler(Looper.getMainLooper());
         }
         return handler;
     }
-    
+
     protected final Class<?> findClass(String name) {
-        return XposedHelpers.findClassIfExists(name, context.getClassLoader());
+        return XposedHelpers.findClassIfExists(name, env.classLoader);
     }
 }

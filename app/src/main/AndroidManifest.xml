@@ -1,19 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="cn.xylin.skiprewardad">
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <!--
+        Modern Xposed / libxposed modules no longer use the xposedmodule,
+        xposeddescription and xposedminversion meta-data. The module name and
+        description come from android:label / android:description, and the
+        entry point is declared in META-INF/xposed/java_init.list.
+    -->
     <application
-        android:label="@string/app_name">
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="@string/app_desc" />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="53" />
-    </application>
+        android:allowBackup="false"
+        android:description="@string/app_desc"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_launcher"
+        android:supportsRtl="true"
+        tools:ignore="MissingApplicationIcon,UnusedAttribute" />
 
 </manifest>
